@@ -1,0 +1,33 @@
+# The desktop shell is a single-instance process that keeps running in the tray
+# after its window closes, so upgrading the package replaces code a live process
+# still has mapped. Its plugin manager then rejects every enable because the
+# running runtime and the files on disk disagree.
+
+_deepseek_harness_refresh_caches() {
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
+  fi
+}
+
+post_install() {
+  _deepseek_harness_refresh_caches
+  printf '%s\n' \
+    ':: Launch DeepSeek Harness from the application menu or run deepseek-harness-desktop.' \
+    ':: The application is unsigned and was built from the upstream source on this machine.'
+}
+
+post_upgrade() {
+  _deepseek_harness_refresh_caches
+  printf '%s\n' \
+    ':: If DeepSeek Harness was running during this upgrade, quit it completely' \
+    '   (tray menu -> Quit) before starting it again. Closing the window only hides' \
+    '   it to the tray, and a stale process rejects plugin enables with errors.' \
+    '   Or: pkill -f /usr/lib/deepseek-harness-desktop-linux-arm64/deepseek-harness'
+}
+
+post_remove() {
+  _deepseek_harness_refresh_caches
+}

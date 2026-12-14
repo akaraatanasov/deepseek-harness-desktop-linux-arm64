@@ -1,0 +1,10 @@
+# makepkg
+/src/
+/pkg/
+*.pkg.tar
+*.pkg.tar.*
+*.tar.zst
+*.tar.xz
+
+# local test builds
+/.cache/

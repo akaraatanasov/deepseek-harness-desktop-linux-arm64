@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily DeepSeek Harness update check
+
+[Timer]
+OnActiveSec=5min
+OnUnitActiveSec=12h
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

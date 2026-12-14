@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# Check for, build, and install a newer DeepSeek Harness desktop release on
+# Linux arm64. Upstream publishes macOS and Windows installers only; this script
+# rebuilds the selected upstream tag with arm64.patch and installs the resulting
+# pacman package.
+#
+#   --check      compare the installed package with the newest upstream tag
+#   --notify     send a clickable notification when an update is available
+#   --install    build and install the available update
+#   -y, --yes    skip the interactive confirmation (required without a terminal)
+#   -h, --help   show this help
+#
+# Without a mode it acts like --check.
+#
+# Environment:
+#   DSH_UPDATE_REPO    upstream git repository (default: deepseek-ai/deepseek-harness)
+#   DSH_PACKAGING_DIR  directory holding PKGBUILD, its .install file and arm64.patch
+#
+# The package is rebuilt from source and installed with pacman after an explicit
+# confirmation. It is not signed.
+
+set -euo pipefail
+
+PKG=deepseek-harness-desktop-linux-arm64
+APP_NAME='DeepSeek Harness'
+REPO_URL=${DSH_UPDATE_REPO:-https://github.com/deepseek-ai/deepseek-harness}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/$PKG-update
+LOG=$STATE/last.log
+NOTIFIED=$STATE/notified
+SELF=$(readlink -f "$0")
+SELF_DIR=$(dirname "$SELF")
+
+if [[ -n ${DSH_PACKAGING_DIR:-} ]]; then
+  PACKAGING=$DSH_PACKAGING_DIR
+elif [[ -f $SELF_DIR/../PKGBUILD ]]; then
+  # Running from a checkout: updater/ sits next to the packaging files.
+  PACKAGING=$(readlink -f "$SELF_DIR/..")
+else
+  PACKAGING=${XDG_DATA_HOME:-$HOME/.local/share}/$PKG
+fi
+
+MODE=check
+NOTIFY=0
+ASSUME_YES=0
+INTERACTIVE=0
+
+usage() {
+  awk 'NR == 1 { next } /^set -euo/ { exit } { sub(/^# ?/, ""); print }' "$0"
+}
+
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
+while (($# > 0)); do
+  case $1 in
+  --check) MODE=check ;;
+  --notify) NOTIFY=1 ;;
+  --install) MODE=install ;;
+  -y | --yes) ASSUME_YES=1 ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  *)
+    echo "Unknown argument: $1" >&2
+    usage >&2
+    exit 2
+    ;;
+  esac
+  shift
+done
+
+for tool in pacman vercmp git; do
+  command -v "$tool" >/dev/null 2>&1 || die "Missing required tool: $tool"
+done
+
+mkdir -p "$STATE"
+if [[ -f $LOG ]]; then mv -f "$LOG" "$LOG.prev"; fi
+if [[ -t 1 ]]; then
+  exec > >(tee -a "$LOG") 2>&1
+else
+  exec >>"$LOG" 2>&1
+fi
+
+if [[ -t 0 ]]; then INTERACTIVE=1; fi
+
+work=""
+build_failed=0
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if [[ -n $work ]]; then rm -rf "$work"; fi
+  if ((status != 0)); then
+    echo "Update did not complete (exit status $status)."
+    echo "The installed version was left unchanged. Log: $LOG"
+    if ((build_failed)); then
+      echo "If the patch did not apply, the repository needs rebasing for this tag:"
+      echo "update your checkout (git pull) and re-run $(basename "$0") from it, or re-run"
+      echo "updater/install.sh to refresh $PACKAGING."
+    fi
+    if ((INTERACTIVE)); then
+      read -r -p "Press Enter to close..." _ || true
+    fi
+  elif ((INTERACTIVE)); then
+    read -r -p "Press Enter to close..." _ || true
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+
+echo "=== $(date --iso-8601=seconds) ==="
+
+# Compare two upstream versions. pacman's vercmp orders the release tags the
+# same way semver does (final > rc > beta > alpha, numeric identifiers
+# numerically); pkgver cannot contain a hyphen, so normalize it away first.
+version_gt() {
+  [[ $(vercmp "${1//-/}" "${2//-/}") -gt 0 ]]
+}
+
+send_notification() {
+  local title=$1 body=$2
+  if command -v omarchy-notification-send >/dev/null 2>&1; then
+    omarchy-notification-send --app-name "$APP_NAME" -i deepseek-harness \
+      -u normal "$title" "$body" || true
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "$APP_NAME" -i deepseek-harness -u normal "$title" "$body" || true
+  else
+    printf '%s: %s\n' "$title" "$body"
+  fi
+}
+
+notify_update() {
+  local title=$1 body=$2
+  if command -v omarchy-notification-send >/dev/null 2>&1 \
+    && command -v xdg-terminal-exec >/dev/null 2>&1; then
+    omarchy-notification-send --app-name "$APP_NAME" -i deepseek-harness \
+      -u normal --sticky "$title" "$body" \
+      --exec xdg-terminal-exec -e "$SELF" --install || true
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "$APP_NAME" -i deepseek-harness -u normal \
+      "$title" "$body Run: $SELF --install" || true
+  else
+    printf '%s: %s\n' "$title" "$body Run: $SELF --install"
+  fi
+}
+
+if ! installed_line=$(pacman -Q "$PKG" 2>/dev/null); then
+  die "$PKG is not installed. Install it from this repository with: makepkg -si"
+fi
+installed_pkgver=${installed_line##* }
+installed=${installed_pkgver%-*}
+echo "Installed: $installed"
+
+if ! remote=$(git ls-remote --tags --refs "$REPO_URL" 'refs/tags/dsh-v*' 2>&1); then
+  die "Cannot read upstream tags from $REPO_URL: $remote"
+fi
+
+tags=()
+while IFS= read -r line; do
+  [[ -n $line ]] || continue
+  tag=${line##*refs/tags/dsh-v}
+  [[ $tag =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || continue
+  tags+=("$tag")
+done < <(printf '%s\n' "$remote")
+((${#tags[@]} > 0)) || die "No upstream release tags found in $REPO_URL"
+
+latest=""
+for tag in "${tags[@]}"; do
+  if [[ -z $latest ]] || version_gt "$tag" "$latest"; then latest=$tag; fi
+done
+echo "Newest upstream: $latest"
+
+if ! version_gt "$latest" "$installed"; then
+  echo "DeepSeek Harness is up to date."
+  rm -f "$NOTIFIED"
+  exit 0
+fi
+
+if ((NOTIFY)); then
+  if [[ -f $NOTIFIED ]] && [[ $(<"$NOTIFIED") == "$latest" ]]; then
+    echo "Already notified for $latest."
+    exit 0
+  fi
+  notify_update \
+    "$APP_NAME $latest is available" \
+    "Installed $installed. Click to build and install the update."
+  printf '%s\n' "$latest" >"$NOTIFIED"
+  echo "Notified for $latest."
+  exit 0
+fi
+
+if [[ $MODE != install ]]; then
+  echo "Update available: $latest (installed $installed)."
+  echo "Run '$SELF --install' to build and install it."
+  exit 0
+fi
+
+for file in PKGBUILD "$PKG.install" arm64.patch; do
+  [[ -r $PACKAGING/$file ]] || die "Missing $PACKAGING/$file; run updater/install.sh first"
+done
+command -v makepkg >/dev/null 2>&1 || die "Missing required tool: makepkg"
+
+if ((!ASSUME_YES)); then
+  ((INTERACTIVE)) || die "Refusing to build and install without confirmation; re-run with --yes"
+  read -r -p "Build and install DeepSeek Harness $latest? [Y/n] " reply || true
+  case ${reply:-Y} in
+  [Nn]*) echo "Cancelled."; exit 0 ;;
+  esac
+fi
+
+newpkgver=${latest//-/}
+cache=${XDG_CACHE_HOME:-$HOME/.cache}
+mkdir -p "$cache"
+work=$(mktemp -d "$cache/$PKG-update.XXXXXXXX")
+
+echo "Preparing $latest in $work ..."
+cp "$PACKAGING/PKGBUILD" "$PACKAGING/$PKG.install" "$PACKAGING/arm64.patch" "$work/"
+sed -i -E \
+  -e "s/^_tag=.*/_tag=dsh-v$latest/" \
+  -e "s/^pkgver=.*/pkgver=$newpkgver/" \
+  -e "s/^pkgrel=.*/pkgrel=1/" \
+  "$work/PKGBUILD"
+bash -n "$work/PKGBUILD"
+grep -q "^_tag=dsh-v$latest$" "$work/PKGBUILD" || die "Could not set _tag in the temporary PKGBUILD"
+
+# The PKGBUILD clones the tag, applies arm64.patch, rebuilds sharp against the
+# system libvips on aarch64, runs upstream's smoke tests, and packages the app.
+echo "Building (this takes 20-40 minutes and about 6 GB of scratch space) ..."
+build_failed=1
+if ! (cd "$work" && makepkg -f --noconfirm); then
+  die "makepkg failed for $latest; the installed version was left unchanged"
+fi
+build_failed=0
+
+mapfile -t built < <(find "$work" -maxdepth 1 -name "$PKG-$newpkgver-*.pkg.tar.*" \
+  -printf '%T@ %p\n' | sort -nr | cut -d' ' -f2-)
+((${#built[@]} > 0)) || die "makepkg produced no package for $newpkgver"
+
+echo "Installing ${built[0]} ..."
+sudo pacman -U --noconfirm "${built[0]}"
+
+installed_new=$(pacman -Q "$PKG" | awk '{print $2}')
+if [[ $installed_new != "$newpkgver"-* ]]; then
+  die "Installed version $installed_new does not match $newpkgver"
+fi
+
+rm -f "$NOTIFIED"
+send_notification \
+  "$APP_NAME updated to $latest" \
+  "Restart the application to use the new version."
+
+echo "Updated to $latest. Restart DeepSeek Harness."

@@ -1,0 +1,12 @@
+This repository packages DeepSeek Harness, which is distributed under the MIT
+License, Copyright (c) 2026 DeepSeek:
+
+  https://github.com/deepseek-ai/deepseek-harness
+
+arm64.patch contains modified portions of DeepSeek Harness and remains under
+that MIT License. The packaged application also bundles Electron, Chromium and
+other third-party components; their notices are installed with the package under
+/usr/share/licenses/deepseek-harness-desktop-linux-arm64/.
+
+DeepSeek Harness and DeepSeek are trademarks of their respective owners. This
+project is unofficial and is not affiliated with or endorsed by DeepSeek.

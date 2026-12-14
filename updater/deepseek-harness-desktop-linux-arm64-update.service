@@ -1,0 +1,6 @@
+[Unit]
+Description=Check for DeepSeek Harness Linux arm64 updates
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/deepseek-harness-desktop-linux-arm64-update --check --notify

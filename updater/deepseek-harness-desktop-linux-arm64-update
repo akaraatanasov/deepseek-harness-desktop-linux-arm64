@@ -137,12 +137,13 @@ notify_update() {
     && command -v xdg-terminal-exec >/dev/null 2>&1; then
     omarchy-notification-send --app-name "$APP_NAME" -i deepseek-harness \
       -u normal --sticky "$title" "$body" \
-      --exec xdg-terminal-exec -e "$SELF" --install || true
+      --exec xdg-terminal-exec -e "$SELF" --install
   elif command -v notify-send >/dev/null 2>&1; then
     notify-send -a "$APP_NAME" -i deepseek-harness -u normal \
-      "$title" "$body Run: $SELF --install" || true
+      "$title" "$body Run: $SELF --install"
   else
     printf '%s: %s\n' "$title" "$body Run: $SELF --install"
+    return 1
   fi
 }
 
@@ -183,11 +184,15 @@ if ((NOTIFY)); then
     echo "Already notified for $latest."
     exit 0
   fi
-  notify_update \
+  if notify_update \
     "$APP_NAME $latest is available" \
-    "Installed $installed. Click to build and install the update."
-  printf '%s\n' "$latest" >"$NOTIFIED"
-  echo "Notified for $latest."
+    "Installed $installed. Click to build and install the update."; then
+    printf '%s\n' "$latest" >"$NOTIFIED"
+    echo "Notified for $latest."
+  else
+    echo "Could not send an update notification; run $SELF --install." >&2
+    exit 1
+  fi
   exit 0
 fi
 
@@ -201,6 +206,7 @@ for file in PKGBUILD "$PKG.install" arm64.patch; do
   [[ -r $PACKAGING/$file ]] || die "Missing $PACKAGING/$file; run updater/install.sh first"
 done
 command -v makepkg >/dev/null 2>&1 || die "Missing required tool: makepkg"
+command -v sudo >/dev/null 2>&1 || die "Missing required tool: sudo"
 
 if ((!ASSUME_YES)); then
   ((INTERACTIVE)) || die "Refusing to build and install without confirmation; re-run with --yes"
@@ -223,7 +229,7 @@ sed -i -E \
   -e "s/^pkgrel=.*/pkgrel=1/" \
   "$work/PKGBUILD"
 bash -n "$work/PKGBUILD"
-grep -q "^_tag=dsh-v$latest$" "$work/PKGBUILD" || die "Could not set _tag in the temporary PKGBUILD"
+grep -Fqx "_tag=dsh-v$latest" "$work/PKGBUILD" || die "Could not set _tag in the temporary PKGBUILD"
 
 # The PKGBUILD clones the tag, applies arm64.patch, rebuilds sharp against the
 # system libvips on aarch64, runs upstream's smoke tests, and packages the app.

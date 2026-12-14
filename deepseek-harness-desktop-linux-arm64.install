@@ -16,7 +16,7 @@ post_install() {
   _deepseek_harness_refresh_caches
   printf '%s\n' \
     ':: Launch DeepSeek Harness from the application menu or run deepseek-harness-desktop.' \
-    ':: The application is unsigned and was built from the upstream source on this machine.'
+    ':: The application is unsigned and was built from the upstream source.'
 }
 
 post_upgrade() {
@@ -25,7 +25,7 @@ post_upgrade() {
     ':: If DeepSeek Harness was running during this upgrade, quit it completely' \
     '   (tray menu -> Quit) before starting it again. Closing the window only hides' \
     '   it to the tray, and a stale process rejects plugin enables with errors.' \
-    '   Or: pkill -f /usr/lib/deepseek-harness-desktop-linux-arm64/deepseek-harness'
+    '   Or: pkill -f /usr/lib/deepseek-harness-desktop'
 }
 
 post_remove() {

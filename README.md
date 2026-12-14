@@ -269,8 +269,9 @@ This repository's packaging and updater scripts are MIT-licensed; see
 [`LICENSE`](LICENSE). DeepSeek Harness itself is MIT-licensed,
 Copyright (c) 2026 DeepSeek; `arm64.patch` contains modified portions of it. See
 [`NOTICE`](NOTICE). Electron, Chromium and third-party notices are bundled in the
-installed application under
-`/usr/share/licenses/deepseek-harness-desktop-linux-arm64/`.
+installed application under `/usr/lib/deepseek-harness-desktop-linux-arm64/`;
+`/usr/share/licenses/deepseek-harness-desktop-linux-arm64/` holds the upstream
+and Electron license texts.
 
 ## Repository layout
 
